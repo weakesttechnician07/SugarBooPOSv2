@@ -153,6 +153,26 @@ public class PosDb implements AutoCloseable {
         return users.find(Filters.eq("username", username.trim().toLowerCase())).first();
     }
 
+    /** Own password change: checks the current password first. false = the current password was wrong. */
+    public boolean changePassword(String username, char[] current, char[] fresh) {
+        Document d = findUser(username);
+        if (d == null) return false;
+        Number it = d.get("iterations", Number.class);
+        if (!Auth.matches(current, String.valueOf(d.get("salt")), String.valueOf(d.get("hash")),
+                it == null ? Auth.ITERATIONS : it.intValue())) return false;
+        setOwnPassword(username, fresh);
+        return true;
+    }
+
+    /** After the forced change at sign in (the person just typed the temporary password). */
+    public void setOwnPassword(String username, char[] fresh) {
+        String[] h = Auth.newHash(fresh);
+        users.updateOne(Filters.eq("username", username), Updates.combine(
+                Updates.set("salt", h[0]), Updates.set("hash", h[1]),
+                Updates.set("iterations", Auth.ITERATIONS),
+                Updates.set("mustChangePassword", false)));
+    }
+
     public void touchLogin(String username) {
         users.updateOne(Filters.eq("username", username), Updates.set("lastLoginAt", new Date()));
     }

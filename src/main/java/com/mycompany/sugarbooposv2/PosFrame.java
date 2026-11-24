@@ -9,9 +9,12 @@ import javax.swing.UIManager;
 /**
  * The Sugar Boo POS: run this file (it has main).
  * Flow: connect to Atlas -> cashier login -> POS window. Logging out comes back to the login window.
- * Connection string: env var MONGODB_URI (or the first program argument), otherwise the program asks.
+ * Connection string: env var MONGODB_URI (or the first program argument), otherwise the built-in DEFAULT_URI is used.
  */
 public class PosFrame extends JFrame {
+
+    /** Used when no MONGODB_URI / argument is given. Change this one line to switch clusters. */
+    static final String DEFAULT_URI = "mongodb+srv://testUser:testPassword@testcluster.y6wthyg.mongodb.net/?appName=testCluster";
 
     private static PosDb db;
     private final PosPanel panel;
@@ -35,8 +38,7 @@ public class PosFrame extends JFrame {
     public static void main(String[] args) {
         String uri = args.length > 0 ? args[0] : System.getenv("MONGODB_URI");
         if (uri == null || uri.trim().isEmpty()) {
-            uri = JOptionPane.showInputDialog(null, "Paste your MongoDB Atlas connection string:",
-                    "Connect to Atlas", JOptionPane.QUESTION_MESSAGE);
+            uri = DEFAULT_URI;
         }
         if (uri == null || uri.trim().isEmpty()) System.exit(0);
         final String connection = uri.trim();

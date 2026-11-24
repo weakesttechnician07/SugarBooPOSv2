@@ -174,12 +174,19 @@ public class PosPanel extends JPanel {
         };
         avatar.setPreferredSize(new Dimension(26, 26));
         JLabel who = new JLabel("<html><b>" + user.fullName.replace("<", "&lt;") + "</b><br><span style='font-size:9px;color:#8F7B86'>"
-                + user.role.label + "</span></html>");
+                + user.role.label + " \u00B7 Change password</span></html>");
         who.setFont(Theme.body(Font.PLAIN, 12f));
         who.setForeground(Theme.INK);
         chip.add(avatar);
         chip.add(who);
         chip.add(Box.createHorizontalStrut(4));
+        chip.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        chip.setToolTipText("Click to change your password");
+        chip.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                ChangePasswordDialog.show(PosPanel.this, db, user, false);
+            }
+        });
         return chip;
     }
 
