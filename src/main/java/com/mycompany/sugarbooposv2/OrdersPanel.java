@@ -7,6 +7,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -27,6 +28,7 @@ public class OrdersPanel extends JPanel {
     private final PosDb db;
     private final Auth.User user;
     private final List<Document> orders = new ArrayList<>();
+    private final Map<String, Document> adj = new HashMap<>();      // void/refund record per order number
     private LocalDate day = LocalDate.now();
     private boolean showingReport;
 
@@ -38,10 +40,12 @@ public class OrdersPanel extends JPanel {
     private final Ui.PillButton ordersTab = new Ui.PillButton("Today's Orders", Ui.PillButton.Kind.OUTLINE);
     private final Ui.PillButton reportTab = new Ui.PillButton("Sales Report", Ui.PillButton.Kind.OUTLINE);
     private final Ui.PillButton nextDay = new Ui.PillButton(">", Ui.PillButton.Kind.OUTLINE);
+    private final Ui.PillButton voidBtn = new Ui.PillButton("Void Order", Ui.PillButton.Kind.OUTLINE_DARK);
+    private final Ui.PillButton refundBtn = new Ui.PillButton("Refund", Ui.PillButton.Kind.OUTLINE_DARK);
     private JTable table;
 
     private final AbstractTableModel model = new AbstractTableModel() {
-        final String[] cols = {"Time", "Order No", "Cashier", "Items", "Total"};
+        final String[] cols = {"Time", "Order No", "Cashier", "Items", "Total", "Status"};
         @Override public int getRowCount() { return orders.size(); }
         @Override public int getColumnCount() { return cols.length; }
         @Override public String getColumnName(int c) { return cols[c]; }
@@ -52,7 +56,8 @@ public class OrdersPanel extends JPanel {
                 case 1: return str(d, "orderNo");
                 case 2: return cashierOf(d);
                 case 3: return String.valueOf(units(d));
-                default: return Theme.peso(num(d, "totalAmount"));
+                case 4: return Theme.peso(num(d, "totalAmount"));
+                default: return statusOf(d);
             }
         }
     };
@@ -148,6 +153,10 @@ public class OrdersPanel extends JPanel {
                 l.setFont(Theme.safe(Theme.body(c == 4 ? Font.BOLD : Font.PLAIN, 12f)));
                 l.setBorder(new EmptyBorder(0, 12, 0, 12));
                 l.setHorizontalAlignment(c == 3 ? SwingConstants.CENTER : c == 4 ? SwingConstants.RIGHT : SwingConstants.LEFT);
+                if (c == 5) {
+                    l.setForeground("Paid".equals(v) ? Theme.GREEN_TEXT : Color.RED.darker());
+                    l.setFont(Theme.body(Font.BOLD, 11f));
+                }
                 return l;
             }
         });
@@ -165,10 +174,10 @@ public class OrdersPanel extends JPanel {
         });
         table.getTableHeader().setPreferredSize(new Dimension(10, 32));
         table.getTableHeader().setReorderingAllowed(false);
-        int[] w = {80, 150, 110, 62, 90};
+        int[] w = {74, 136, 96, 48, 86, 78};
         for (int i = 0; i < w.length; i++) table.getColumnModel().getColumn(i).setPreferredWidth(w[i]);
         table.getSelectionModel().addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting()) showReceipt();
+            if (!e.getValueIsAdjusting()) { showReceipt(); updateButtons(); }
         });
         JScrollPane sp = new JScrollPane(table);
         Ui.slim(sp);
@@ -215,6 +224,15 @@ public class OrdersPanel extends JPanel {
         buttons.setOpaque(false);
         Ui.PillButton print = new Ui.PillButton("Print", Ui.PillButton.Kind.SOFT);
         Ui.PillButton done = new Ui.PillButton("Close", Ui.PillButton.Kind.FILLED);
+        for (Ui.PillButton b : new Ui.PillButton[]{voidBtn, refundBtn}) {
+            b.setPreferredSize(new Dimension(b.getPreferredSize().width + 10, 36));
+        }
+        voidBtn.setToolTipText("Cancel a mistaken order: the items go back to stock");
+        refundBtn.setToolTipText("Give the money back after the customer got the items");
+        voidBtn.addActionListener(e -> startAdjust("VOID"));
+        refundBtn.addActionListener(e -> startAdjust("REFUND"));
+        buttons.add(voidBtn);
+        buttons.add(refundBtn);
         print.setPreferredSize(new Dimension(print.getPreferredSize().width + 10, 36));
         done.setPreferredSize(new Dimension(done.getPreferredSize().width + 10, 36));
         print.addActionListener(e -> print());
@@ -230,6 +248,27 @@ public class OrdersPanel extends JPanel {
         pages.show(pageHolder, reportTabSelected ? "report" : "orders");
         ordersTab.setOn(!reportTabSelected);
         reportTab.setOn(reportTabSelected);
+        updateButtons();
+    }
+
+    /** Void / Refund only work on a selected order that was not adjusted yet. */
+    private void updateButtons() {
+        int row = table == null ? -1 : table.getSelectedRow();
+        boolean ok = db != null && !showingReport && row >= 0 && row < orders.size()
+                && !adj.containsKey(str(orders.get(row), "orderNo"));
+        voidBtn.setEnabled(ok);
+        refundBtn.setEnabled(ok);
+    }
+
+    private void startAdjust(String type) {
+        int row = table.getSelectedRow();
+        if (row < 0 || row >= orders.size()) return;
+        if (AdjustDialog.show(this, db, user, orders.get(row), type)) load();
+    }
+
+    private String statusOf(Document d) {
+        Document a = adj.get(str(d, "orderNo"));
+        return a == null ? "Paid" : "VOID".equals(str(a, "type")) ? "Voided" : "Refunded";
     }
 
     // ------------------------------------------------------------------ loading
@@ -246,12 +285,19 @@ public class OrdersPanel extends JPanel {
         final Date from = Date.from(day.atStartOfDay(zone).toInstant());
         final Date to = Date.from(day.plusDays(1).atStartOfDay(zone).toInstant());
         final String who = user.role.canSeeAllOrders() ? null : user.username;
-        new SwingWorker<List<Document>, Void>() {
-            @Override protected List<Document> doInBackground() { return db.findOrders(from, to, who); }
+        new SwingWorker<Object[], Void>() {
+            @Override protected Object[] doInBackground() {
+                List<Document> list = db.findOrders(from, to, who);
+                List<String> nos = new ArrayList<>();
+                for (Document d : list) nos.add(str(d, "orderNo"));
+                return new Object[]{list, db.findAdjustments(nos)};
+            }
 
+            @SuppressWarnings("unchecked")
             @Override protected void done() {
                 try {
-                    setOrders(get());
+                    Object[] r = get();
+                    setOrders((List<Document>) r[0], (Map<String, Document>) r[1]);
                 } catch (Exception ex) {
                     Throwable c = ex.getCause() != null ? ex.getCause() : ex;
                     summary.setText("Could not load the orders.");
@@ -263,16 +309,34 @@ public class OrdersPanel extends JPanel {
 
     /** Also used by the preview. */
     void setOrders(List<Document> list) {
+        setOrders(list, new HashMap<>());
+    }
+
+    void setOrders(List<Document> list, Map<String, Document> adjustments) {
+        int row0 = table == null ? -1 : table.getSelectedRow();
+        String keep = row0 >= 0 && row0 < orders.size() ? str(orders.get(row0), "orderNo") : null;
         orders.clear();
         orders.addAll(list);
+        adj.clear();
+        adj.putAll(adjustments);
         model.fireTableDataChanged();
-        double total = 0;
-        for (Document d : orders) total += num(d, "totalAmount");
-        summary.setText(orders.size() + (orders.size() == 1 ? " order" : " orders") + "   |   Total sales: " + Theme.peso(total));
-        report.setText(reportText(orders, day, user));
+        double gross = 0, lost = 0;
+        for (Document d : orders) {
+            double t = num(d, "totalAmount");
+            gross += t;
+            if (adj.containsKey(str(d, "orderNo"))) lost += t;
+        }
+        summary.setText(orders.size() + (orders.size() == 1 ? " order" : " orders") + "   |   Net sales: "
+                + Theme.peso(gross - lost) + (lost > 0 ? "  (voided/refunded " + Theme.peso(lost) + ")" : ""));
+        report.setText(reportText(orders, adj, day, user));
         report.setCaretPosition(0);
-        if (!orders.isEmpty()) table.setRowSelectionInterval(0, 0);
+        if (!orders.isEmpty()) {
+            int sel = 0;
+            for (int i = 0; i < orders.size(); i++) if (str(orders.get(i), "orderNo").equals(keep)) sel = i;
+            table.setRowSelectionInterval(sel, sel);
+        }
         showReceipt();
+        updateButtons();
     }
 
     private void showReceipt() {
@@ -281,7 +345,7 @@ public class OrdersPanel extends JPanel {
             receipt.setText(orders.isEmpty() ? "\n  No orders on this day." : "\n  Select an order to see its receipt.");
             return;
         }
-        receipt.setText(receiptText(orders.get(row)));
+        receipt.setText(receiptText(orders.get(row), adj.get(str(orders.get(row), "orderNo"))));
         receipt.setCaretPosition(0);
     }
 
@@ -342,6 +406,43 @@ public class OrdersPanel extends JPanel {
         return left + " ".repeat(gap) + right + "\n";
     }
 
+    /** Receipt of a saved order; if it was voided or refunded, a banner with the reason and the approver comes first. */
+    static String receiptText(Document d, Document adjustment) {
+        String base = receiptText(d);
+        if (adjustment == null) return base;
+        boolean isVoid = "VOID".equals(str(adjustment, "type"));
+        StringBuilder sb = new StringBuilder();
+        sb.append("\n  *** ORDER ").append(isVoid ? "VOIDED" : "REFUNDED").append(" ***\n");
+        for (String line : wrap("Reason: " + str(adjustment, "reason"), 38)) sb.append("  ").append(line).append("\n");
+        sb.append("  By: ").append(nameOr(adjustment, "cashierName", "cashier")).append("\n");
+        sb.append("  Approved by: ").append(nameOr(adjustment, "approvedByName", "approvedBy")).append("\n");
+        sb.append("  Items back in stock: ").append(Boolean.TRUE.equals(adjustment.get("restocked")) ? "Yes" : "No").append("\n");
+        Object at = adjustment.get("createdAt");
+        if (at instanceof Date) sb.append("  On: ").append(new SimpleDateFormat("MMM dd, yyyy hh:mm a", Locale.US).format((Date) at)).append("\n");
+        sb.append(LINE);
+        return sb.append(base).toString();
+    }
+
+    private static String nameOr(Document d, String nameKey, String userKey) {
+        String n = str(d, nameKey);
+        return n.isEmpty() ? str(d, userKey) : n;
+    }
+
+    private static List<String> wrap(String text, int width) {
+        List<String> out = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        for (String w : text.split("\\s+")) {
+            if (cur.length() > 0 && cur.length() + 1 + w.length() > width) {
+                out.add(cur.toString());
+                cur.setLength(0);
+            }
+            if (cur.length() > 0) cur.append(' ');
+            cur.append(w);
+        }
+        if (cur.length() > 0) out.add(cur.toString());
+        return out;
+    }
+
     /** The receipt of a saved order. */
     static String receiptText(Document d) {
         Object when = d.get("paidAt");
@@ -374,36 +475,57 @@ public class OrdersPanel extends JPanel {
         return sb.toString();
     }
 
-    /** Sales report of the given orders: by item, and (for an Admin) by cashier. */
+    /** Sales report without void/refund records (used by the preview). */
     static String reportText(List<Document> orders, LocalDate day, Auth.User viewer) {
+        return reportText(orders, new HashMap<>(), day, viewer);
+    }
+
+    /**
+     * Sales report: gross sales, voids, refunds and NET sales. The item and cashier tables only count orders
+     * that were not voided or refunded. adj = void/refund record per order number.
+     */
+    static String reportText(List<Document> orders, Map<String, Document> adj, LocalDate day, Auth.User viewer) {
         TreeMap<String, double[]> byItem = new TreeMap<>();
         TreeMap<String, double[]> byCashier = new TreeMap<>();
-        double total = 0;
+        double gross = 0, voids = 0, refunds = 0;
+        int nVoid = 0, nRefund = 0, kept = 0;
         for (Document d : orders) {
-            total += num(d, "totalAmount");
+            double t = num(d, "totalAmount");
+            gross += t;
+            Document a = adj.get(str(d, "orderNo"));
+            if (a != null) {
+                if ("VOID".equals(str(a, "type"))) { voids += t; nVoid++; } else { refunds += t; nRefund++; }
+                continue;
+            }
+            kept++;
             double[] c = byCashier.computeIfAbsent(cashierOf(d), k -> new double[2]);
             c[0]++;
-            c[1] += num(d, "totalAmount");
+            c[1] += t;
             for (Map<?, ?> i : itemsOf(d)) {
                 double[] s = byItem.computeIfAbsent(String.valueOf(i.get("name")), k -> new double[2]);
                 s[0] += num(i, "quantity");
                 s[1] += num(i, "subtotal");
             }
         }
+        double net = gross - voids - refunds;
         String bar = "=".repeat(62) + "\n";
         StringBuilder sb = new StringBuilder();
         sb.append("  SALES REPORT\n");
         sb.append("  Date:  ").append(day.format(DateTimeFormatter.ofPattern("EEEE, MMMM dd, yyyy", Locale.US))).append("\n");
-        sb.append("  For:   ").append(viewer.role.canSeeAllOrders() ? "all cashiers" : viewer.fullName).append("\n");
-        sb.append("  Orders: ").append(orders.size()).append("     Total sales: ").append(Theme.peso(total)).append("\n\n");
+        sb.append("  For:   ").append(viewer.role.canSeeAllOrders() ? "all cashiers" : viewer.fullName).append("\n\n");
+        sb.append(String.format("  %-24s %6d %16s\n", "Orders paid", orders.size(), Theme.peso(gross)));
+        sb.append(String.format("  %-24s %6d %16s\n", "Voided orders", nVoid, "-" + Theme.peso(voids)));
+        sb.append(String.format("  %-24s %6d %16s\n", "Refunded orders", nRefund, "-" + Theme.peso(refunds)));
+        sb.append("  ").append("-".repeat(48)).append("\n");
+        sb.append(String.format("  %-24s %6s %16s\n\n", "NET SALES", "", Theme.peso(net)));
         if (orders.isEmpty()) return sb.append("  No sales on this day.\n").toString();
-        sb.append(bar).append(String.format("  %-34s %6s %16s\n", "Item", "Units", "Sales")).append(bar);
+        sb.append(bar).append(String.format("  %-34s %6s %16s\n", "Item (after voids/refunds)", "Units", "Sales")).append(bar);
         for (Map.Entry<String, double[]> e : byItem.entrySet()) {
             sb.append(String.format("  %-34s %6d %16s\n", e.getKey(), (long) e.getValue()[0], Theme.peso(e.getValue()[1])));
         }
-        sb.append(bar).append(String.format("  %-34s %6s %16s\n", "TOTAL", "", Theme.peso(total)));
+        sb.append(bar).append(String.format("  %-34s %6s %16s\n", "NET TOTAL", "", Theme.peso(net)));
         if (viewer.role.canSeeAllOrders()) {
-            sb.append("\n").append(bar).append(String.format("  %-34s %6s %16s\n", "Cashier", "Orders", "Sales")).append(bar);
+            sb.append("\n").append(bar).append(String.format("  %-34s %6s %16s\n", "Cashier", "Orders", "Net sales")).append(bar);
             for (Map.Entry<String, double[]> e : byCashier.entrySet()) {
                 sb.append(String.format("  %-34s %6d %16s\n", e.getKey(), (long) e.getValue()[0], Theme.peso(e.getValue()[1])));
             }

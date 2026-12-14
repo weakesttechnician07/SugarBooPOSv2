@@ -36,7 +36,7 @@ public class LoginPanel extends JPanel {
         card.setBorder(new EmptyBorder(30, 36, 28, 36));
         card.setPreferredSize(new Dimension(400, 470));
 
-        card.add(centered("Sugar Boo", new Font("Brush Script MT", Font.BOLD | Font.ITALIC, 40), Theme.RASPBERRY));
+        card.add(centered("Sugar Boo", Theme.display(38f), Theme.RASPBERRY));
         card.add(Box.createVerticalStrut(2));
         card.add(centered("Cashiering / Point of Sale", Theme.body(Font.BOLD, 13f), Theme.INK));
         card.add(Box.createVerticalStrut(4));

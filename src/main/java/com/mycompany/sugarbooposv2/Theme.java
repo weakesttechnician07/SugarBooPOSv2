@@ -24,9 +24,11 @@ public final class Theme {
     static boolean USE_LOGO_IMAGE = true;
 
     // ---- font files (put them in src/main/resources/fonts) ----
+    // To try another font: change a file name below, then Clean and Build. Keep these three lines the same
+    // as in the Inventory app (Ui.java) so both programs look alike. A missing file prints a "[fonts]" line.
     private static final String DISPLAY_FILE = "/fonts/BakerieRough-Black.otf";
-    private static final String BODY_REGULAR_FILE = "/fonts/Quicksand-Regular.ttf";
-    private static final String BODY_BOLD_FILE = "/fonts/Quicksand-Bold.ttf";
+    private static final String BODY_REGULAR_FILE = "/fonts/Quicksand_Book.otf";
+    private static final String BODY_BOLD_FILE = "/fonts/Quicksand_Bold.otf";
 
     // ---- palette (sampled from the mockup) ----
     public static final Color PAGE = new Color(0xFF, 0xF0, 0xF5);        // window background
@@ -101,9 +103,15 @@ public final class Theme {
 
     private static Font read(String path) {
         try (InputStream in = Theme.class.getResourceAsStream(path)) {
-            if (in == null) return null;
-            return Font.createFont(Font.TRUETYPE_FONT, in);   // also reads .otf
+            if (in == null) {
+                System.err.println("[fonts] File not found: " + path + " (put it in src/main/resources/fonts, then Clean and Build)");
+                return null;
+            }
+            Font f = Font.createFont(Font.TRUETYPE_FONT, in);   // also reads .otf
+            GraphicsEnvironment.getLocalGraphicsEnvironment().registerFont(f);
+            return f;
         } catch (Exception ex) {
+            System.err.println("[fonts] Could not read " + path + ": " + ex);
             return null;
         }
     }

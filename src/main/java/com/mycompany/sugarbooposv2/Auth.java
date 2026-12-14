@@ -33,6 +33,7 @@ public final class Auth {
         public boolean canChangePrice()    { return this == ADMIN; }
         public boolean canDeleteProducts() { return this == ADMIN; }
         public boolean canManageUsers()    { return this == ADMIN; }
+        public boolean canVoidDirectly()   { return this == ADMIN; }     // a Cashier needs an Admin's approval
 
         /** Unknown text becomes the lowest role, never a higher one. */
         public static Role of(String s) {
@@ -123,6 +124,18 @@ public final class Auth {
         } finally {
             spec.clearPassword();
         }
+    }
+
+    /** Manager override: true only for an ACTIVE ADMIN account with the correct password. */
+    static boolean isActiveAdmin(Document doc, char[] password) {
+        if (doc == null) {
+            newHash(password);                      // same work as a real check
+            return false;
+        }
+        Number it = doc.get("iterations", Number.class);
+        boolean ok = matches(password, String.valueOf(doc.get("salt")), String.valueOf(doc.get("hash")),
+                it == null ? ITERATIONS : it.intValue());
+        return ok && Boolean.TRUE.equals(doc.get("active")) && Role.of(doc.getString("role")) == Role.ADMIN;
     }
 
     /** Checks a typed password against the stored user document (null = no such user). */

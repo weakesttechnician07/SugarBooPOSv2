@@ -12,6 +12,7 @@ com\mycompany\sugarbooposv2\LoginPanel.class
 com\mycompany\sugarbooposv2\PosPanel.class
 com\mycompany\sugarbooposv2\Auth.class
 com\mycompany\sugarbooposv2\PosPanel$1.class
+com\mycompany\sugarbooposv2\AdjustDialog$1.class
 com\mycompany\sugarbooposv2\PosPanel$ItemCell.class
 com\mycompany\sugarbooposv2\Ui$PillButton$Kind.class
 com\mycompany\sugarbooposv2\Ui$RoundPanel.class
@@ -24,6 +25,7 @@ com\mycompany\sugarbooposv2\PosPanel$5.class
 com\mycompany\sugarbooposv2\OrdersPanel$3.class
 com\mycompany\sugarbooposv2\PosFrame.class
 com\mycompany\sugarbooposv2\OrdersPanel$1.class
+com\mycompany\sugarbooposv2\PosDb$AlreadyAdjustedException.class
 com\mycompany\sugarbooposv2\Ui$GradientPanel.class
 com\mycompany\sugarbooposv2\PosPanel$2.class
 com\mycompany\sugarbooposv2\Ui$RoundPassword.class
@@ -36,6 +38,7 @@ com\mycompany\sugarbooposv2\PosPanel$Item.class
 com\mycompany\sugarbooposv2\ProductCard.class
 com\mycompany\sugarbooposv2\Auth$Result.class
 com\mycompany\sugarbooposv2\LoginPanel$1.class
+com\mycompany\sugarbooposv2\AdjustDialog.class
 com\mycompany\sugarbooposv2\ChangePasswordDialog$1.class
 com\mycompany\sugarbooposv2\PosPanel$Line.class
 com\mycompany\sugarbooposv2\OrdersPanel$2.class

@@ -396,12 +396,7 @@ public class PosPanel extends JPanel {
                 if (url != null) i = new ImageIcon(url).getImage();
             }
             img = i;
-            Font f = null;
-            for (String fam : new String[]{"Pacifico", "Brush Script MT", "Segoe Script", "Lucida Handwriting"}) {
-                Font t = new Font(fam, Font.BOLD, 34);
-                if (t.getFamily().equalsIgnoreCase(fam)) { f = t; break; }
-            }
-            script = f != null ? f : new Font(Font.SERIF, Font.BOLD | Font.ITALIC, 34);
+            script = Theme.display(34f);          // only used when there is no logo image
         }
 
         private int imgW() {
@@ -705,7 +700,7 @@ public class PosPanel extends JPanel {
                         "\"" + l.name + "\" is no longer on the menu. Please remove it from the order.");
                 return null;
             }
-            out.add(new PosDb.SaleLine(l.sku, l.fullName(), l.price, l.qty));
+            out.add(new PosDb.SaleLine(l.sku, l.fullName(), l.size, l.price, l.qty));
         }
         try {
             String orderNo = db.recordSale(out, total, cash, change, user.username, user.fullName);

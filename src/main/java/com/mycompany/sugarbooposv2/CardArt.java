@@ -18,27 +18,17 @@ import java.awt.image.BufferedImage;
 public final class CardArt {
 
     public static final int W = 131, H = 150;
-    private static final String FONT_FILE = "/fonts/BakerieRough-Black.otf";   // your downloaded font (optional)
-    private static final String FALLBACK_FONT = "Comic Sans MS";  // used if the file above is missing
     private static final float NAME_SIZE = 13f, PRICE_SIZE = 13f;
     private static final int TEXT_X = 20;           // left edge of the text (the photo frame starts at 20)
     private static final boolean CENTER_TEXT = false; // true = centre name and price under the photo
-    private static Font baseFont;
     private static final Color PINK = new Color(0xFB, 0x6F, 0x92);
     private static final Color INK = new Color(30, 30, 30);
 
     private CardArt() { }
 
-    private static synchronized Font font(int style, float size) {
-        if (baseFont == null) {
-            try (java.io.InputStream in = CardArt.class.getResourceAsStream(FONT_FILE)) {
-                if (in != null) baseFont = Font.createFont(Font.TRUETYPE_FONT, in);
-            } catch (Exception ex) {
-                // fall through to the fallback font
-            }
-            if (baseFont == null) baseFont = new Font(FALLBACK_FONT, Font.PLAIN, 1);
-        }
-        return baseFont.deriveFont(style, size);
+    /** Same fonts as the rest of the POS: change them in Theme.java. */
+    private static Font font(int style, float size) {
+        return Theme.display(size);
     }
 
     /**

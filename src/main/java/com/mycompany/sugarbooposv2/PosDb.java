@@ -12,6 +12,7 @@ package com.mycompany.sugarbooposv2;
 
 import com.mongodb.ConnectionString;
 import com.mongodb.MongoClientSettings;
+import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoCollection;
@@ -26,8 +27,11 @@ import org.bson.conversions.Bson;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /** MongoDB access for the POS: reads the shared products, saves orders and takes sold items out of stock. */
@@ -35,13 +39,19 @@ public class PosDb implements AutoCloseable {
 
     /** One line of an order. */
     public static class SaleLine {
-        public final String sku, name;
+        public final String sku, name, size;       // size is null for items without sizes
         public final double unitPrice;
         public final int quantity;
 
         public SaleLine(String sku, String name, double unitPrice, int quantity) {
+            this(sku, name, null, unitPrice, quantity);
+        }
+
+        /** name is the full name shown on the receipt, for example "Strawberry Milk (Large)". */
+        public SaleLine(String sku, String name, String size, double unitPrice, int quantity) {
             this.sku = sku;
             this.name = name;
+            this.size = size;
             this.unitPrice = unitPrice;
             this.quantity = quantity;
         }
@@ -61,11 +71,19 @@ public class PosDb implements AutoCloseable {
         }
     }
 
+    /** Thrown when an order was already voided or refunded. */
+    public static class AlreadyAdjustedException extends Exception {
+        public AlreadyAdjustedException() {
+            super("This order was already voided or refunded.");
+        }
+    }
+
     private final MongoClient client;
     private final MongoCollection<Document> products;
     private final MongoCollection<Document> movements;
     private final MongoCollection<Document> orders;
     private final MongoCollection<Document> users;
+    private final MongoCollection<Document> adjustments;
 
     public PosDb(String uri, String dbName) {
         MongoClientSettings settings = MongoClientSettings.builder()
@@ -78,6 +96,9 @@ public class PosDb implements AutoCloseable {
         movements = database.getCollection("stock_movements");
         orders = database.getCollection("orders");
         users = database.getCollection("users");
+        adjustments = database.getCollection("order_adjustments");
+        adjustments.createIndex(Indexes.ascending("orderNo"), new IndexOptions().unique(true));   // one void/refund per order
+        adjustments.createIndex(Indexes.descending("createdAt"));
         orders.createIndex(Indexes.ascending("orderNo"), new IndexOptions().unique(true));
         orders.createIndex(Indexes.descending("paidAt"));
     }
@@ -110,11 +131,13 @@ public class PosDb implements AutoCloseable {
                     throw new OutOfStockException(l.name);
                 }
                 taken.add(l);
-                items.add(new Document("sku", l.sku)
+                Document item = new Document("sku", l.sku)
                         .append("name", l.name)
                         .append("unitPrice", l.unitPrice)
                         .append("quantity", l.quantity)
-                        .append("subtotal", l.unitPrice * l.quantity));
+                        .append("subtotal", l.unitPrice * l.quantity);
+                if (l.size != null) item.append("size", l.size);      // e.g. "Large"; absent for items without sizes
+                items.add(item);
             }
             orders.insertOne(new Document("orderNo", orderNo)
                     .append("items", items)
@@ -184,6 +207,88 @@ public class PosDb implements AutoCloseable {
         Bson filter = Filters.and(Filters.gte("paidAt", from), Filters.lt("paidAt", to));
         if (cashier != null) filter = Filters.and(filter, Filters.eq("cashier", cashier));
         return orders.find(filter).sort(Sorts.descending("paidAt")).into(new ArrayList<>());
+    }
+
+    // ---- voids and refunds (the original order is never changed) ----
+
+    public Document findOrder(String orderNo) {
+        return orders.find(Filters.eq("orderNo", orderNo)).first();
+    }
+
+    /** The void/refund records of the given orders, by order number. */
+    public Map<String, Document> findAdjustments(Collection<String> orderNos) {
+        Map<String, Document> out = new HashMap<>();
+        if (orderNos.isEmpty()) return out;
+        for (Document d : adjustments.find(Filters.in("orderNo", orderNos))) out.put(d.getString("orderNo"), d);
+        return out;
+    }
+
+    /**
+     * Voids or refunds a whole order. type = "VOID" or "REFUND". The record goes into order_adjustments (a unique
+     * index on orderNo means an order can only be adjusted once). If restock is true the items go back into stock
+     * and a movement is written for each one. If putting the stock back fails, everything is undone.
+     */
+    public void adjustOrder(String orderNo, String type, String reason, String cashier, String cashierName,
+                            String approvedBy, String approvedByName, boolean restock) throws AlreadyAdjustedException {
+        Document order = findOrder(orderNo);
+        if (order == null) throw new IllegalStateException("Order " + orderNo + " was not found.");
+        Date now = new Date();
+        Number total = order.get("totalAmount", Number.class);
+        try {
+            adjustments.insertOne(new Document("orderNo", orderNo)
+                    .append("type", type)
+                    .append("amount", total == null ? 0.0 : total.doubleValue())
+                    .append("reason", reason)
+                    .append("cashier", cashier)
+                    .append("cashierName", cashierName)
+                    .append("approvedBy", approvedBy)
+                    .append("approvedByName", approvedByName)
+                    .append("restocked", restock)
+                    .append("createdAt", now));
+        } catch (MongoWriteException ex) {
+            if (ex.getError().getCode() == 11000) throw new AlreadyAdjustedException();
+            throw ex;
+        }
+        if (!restock) return;
+        List<Object[]> back = new ArrayList<>();        // {sku, quantity} put back so far
+        try {
+            Object raw = order.get("items");
+            if (raw instanceof List) {
+                for (Object o : (List<?>) raw) {
+                    if (!(o instanceof Map)) continue;
+                    Object sku = ((Map<?, ?>) o).get("sku"), q = ((Map<?, ?>) o).get("quantity");
+                    if (sku == null || !(q instanceof Number)) continue;
+                    int n = ((Number) q).intValue();
+                    products.updateOne(Filters.eq("sku", sku.toString()),
+                            Updates.combine(Updates.inc("quantity", n), Updates.set("updatedAt", now)));
+                    back.add(new Object[]{sku.toString(), n});
+                }
+            }
+        } catch (RuntimeException ex) {
+            for (Object[] r : back) {
+                try {
+                    products.updateOne(Filters.eq("sku", r[0]), Updates.inc("quantity", -(Integer) r[1]));
+                } catch (RuntimeException ignored) {
+                    // best effort
+                }
+            }
+            adjustments.deleteOne(Filters.eq("orderNo", orderNo));
+            throw ex;
+        }
+        // The stock history is secondary: a failure here must not undo a valid void.
+        try {
+            for (Object[] r : back) {
+                movements.insertOne(new Document("sku", r[0])
+                        .append("type", type)
+                        .append("quantity", r[1])
+                        .append("note", ("VOID".equals(type) ? "Void of " : "Refund of ") + orderNo
+                                + " (approved by " + approvedBy + ")")
+                        .append("by", cashier)
+                        .append("timestamp", now));
+            }
+        } catch (RuntimeException ex) {
+            ex.printStackTrace();
+        }
     }
 
     @Override
